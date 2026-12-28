@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 펼친 책 -->
+    <path
+        android:fillColor="#FFF8E7"
+        android:pathData="M54,38 C46,33 37,32 30,33 L30,72 C37,71 46,72 54,77 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,38 C62,33 71,32 78,33 L78,72 C71,71 62,72 54,77 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2E5E4E"
+        android:strokeWidth="1.6"
+        android:pathData="M35,44 L48,46 M35,51 L48,53 M35,58 L48,60 M60,46 L73,44 M60,53 L73,51 M60,60 L73,58" />
+    <!-- 번역 말풍선 -->
+    <path
+        android:fillColor="#F2B84B"
+        android:pathData="M66,24 h14 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-6 l-5,4 v-4 h-3 a4,4 0 0 1 -4,-4 v-8 a4,4 0 0 1 4,-4 z" />
+</vector>

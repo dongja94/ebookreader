@@ -1,0 +1,9 @@
+{
+  "name": "privateebook",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "계정별 개인 ebook 보관·다운로드 서버 (의존성 없음, Node 24)",
+  "scripts": { "start": "node --no-warnings=ExperimentalWarning server/index.js" },
+  "engines": { "node": ">=24" }
+}

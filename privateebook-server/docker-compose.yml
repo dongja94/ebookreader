@@ -1,0 +1,25 @@
+services:
+  privateebook:
+    build: .
+    image: privateebook-server
+    container_name: privateebook
+    restart: unless-stopped
+    environment:
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-1024}
+      # Begent 계정 로그인(SSO). 비밀 값은 서버의 .env 에만 둔다
+      PUBLIC_URL: ${PUBLIC_URL:-https://privateebook.begentgroup.com}
+      SSO_ISSUER: ${SSO_ISSUER:-https://sso.begentgroup.com}
+      SSO_CLIENT_ID: ${SSO_CLIENT_ID:-privateebook}
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      SSO_WEBHOOK_SECRET: ${SSO_WEBHOOK_SECRET:-}
+      # 화상토론 중계(TURN). TURN_SECRET 이 없으면 STUN 만 쓴다 (대부분의 가정용 망은 연결됨)
+      TURN_HOST: ${TURN_HOST:-}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_SECRET: ${TURN_SECRET:-}
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8098}:3000"
+    volumes:
+      - privateebook-data:/data
+
+volumes:
+  privateebook-data:
