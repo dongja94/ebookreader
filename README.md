@@ -102,3 +102,7 @@ app/src/main/java/com/begent/ebookreader/
 ├── translate/Dictionary.kt    # 영영사전 + 원형 추정
 └── ui/                        # 서재, 무료 ebook, EPUB 리더, PDF 리더, 단어 시트
 ```
+
+## 라이선스
+
+[MIT](LICENSE). 단, `privateebook-server/public/vendor/` 의 PDF.js 와 그 부속 파일(글꼴·cmap·wasm)은 각자의 라이선스(PDF.js 는 Apache-2.0, `pdfjs-LICENSE.txt` 와 하위 폴더의 LICENSE 파일)를 따릅니다.
