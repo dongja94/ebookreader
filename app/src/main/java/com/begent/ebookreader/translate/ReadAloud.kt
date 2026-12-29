@@ -43,6 +43,8 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
     private var lastQueued = -1 // 대기열에 넣은 마지막 블록
     private var lastId: String? = null // 대기열의 마지막 문장
     private val locale = pickLocale(language)
+    private var spoken: Locale? = null // 지금 TTS 에 정해 둔 언어 (문장마다 바꿀 때 같은 값이면 다시 정하지 않는다)
+    private val missing = HashSet<String>() // 음성이 없다고 이미 알린 언어
 
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status -> main.post { onInit(status) } }
 
@@ -51,10 +53,7 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
             update { it.copy(playing = false, message = "이 기기에서 음성 읽기(TTS)를 쓸 수 없습니다") }
             return
         }
-        val r = tts.setLanguage(locale)
-        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-            update { it.copy(message = "${locale.displayLanguage} 음성이 설치되어 있지 않아 기본 음성으로 읽습니다 (설정 → 텍스트 음성 변환에서 설치)") }
-        }
+        useLocale(locale)
         tts.setSpeechRate(_state.value.rate)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = main.post { started(id) }.let { }
@@ -146,7 +145,10 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
         val text = texts[block] ?: return
         for (r in sentences(text, from)) {
             val id = "$gen:$block:${r.first}:${r.last + 1}"
-            tts.speak(text.substring(r.first, r.last + 1), m, null, id)
+            val sentence = text.substring(r.first, r.last + 1)
+            // 언어는 speak 할 때 정해진 값이 그 문장에 붙는다: 영어 책 속 한글 문장은 한국어 음성으로
+            useLocale(scriptLocale(sentence, strict = false) ?: locale)
+            tts.speak(sentence, m, null, id)
             m = TextToSpeech.QUEUE_ADD
             lastId = id
         }
@@ -215,28 +217,63 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
         return out.filter { it.last >= from }
     }
 
+    /** TTS 언어를 바꾼다. 그 언어 음성이 없으면 한 번 알린다 */
+    private fun useLocale(l: Locale) {
+        if (l == spoken) return
+        spoken = l
+        val r = tts.setLanguage(l)
+        if ((r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) && missing.add(l.language)) {
+            update { it.copy(message = "${l.getDisplayLanguage(Locale.KOREAN)} 음성이 설치되어 있지 않습니다. 설정 → 텍스트 음성 변환에서 음성 데이터를 설치하세요") }
+        }
+    }
+
+    /**
+     * 책 언어. 실제 글자를 먼저 본다: 한글 책인데 dc:language 가 en 으로 잘못 적힌 EPUB 이 많아서,
+     * 적힌 언어를 그대로 쓰면 영어 음성이 한글을 읽지 못한다.
+     */
     private fun pickLocale(language: String): Locale {
+        val sample = texts.asSequence().filterNotNull().take(60).joinToString(" ").take(6000)
+        scriptLocale(sample, strict = true)?.let { return it }
         val tag = language.trim()
         if (tag.isNotEmpty()) {
             val l = Locale.forLanguageTag(tag)
-            if (l.language.isNotEmpty()) return if (l.language == "en" && l.country.isEmpty()) Locale.US else l
+            if (l.language.length in 2..3) return withCountry(l)
         }
-        // 언어가 적혀 있지 않으면 앞부분 글자로 짐작
-        val sample = texts.asSequence().filterNotNull().take(40).joinToString(" ").take(4000)
-        val hangul = sample.count { it in '\uAC00'..'\uD7A3' }
-        val kana = sample.count { it in '\u3040'..'\u30FF' }
-        val han = sample.count { it in '\u4E00'..'\u9FFF' }
-        val latin = sample.count { it in 'a'..'z' || it in 'A'..'Z' }
-        return when (maxOf(hangul, kana, han, latin)) {
-            0 -> Locale.getDefault()
-            hangul -> Locale.KOREAN
-            kana -> Locale.JAPANESE
-            han -> Locale.CHINESE
-            else -> Locale.US
-        }
+        return if (sample.any { it in 'a'..'z' || it in 'A'..'Z' }) Locale.US else withCountry(Locale.getDefault())
     }
 
     companion object {
         private val MAX_CHUNK = minOf(TextToSpeech.getMaxSpeechInputLength(), 3000)
+
+        /** 국가가 없으면 흔한 지역을 붙인다 (일부 TTS 엔진은 "ko" 만으로는 음성을 못 고른다) */
+        fun withCountry(l: Locale): Locale = if (l.country.isNotEmpty()) l else when (l.language) {
+            "ko" -> Locale.KOREA
+            "ja" -> Locale.JAPAN
+            "zh" -> Locale.CHINA
+            "en" -> Locale.US
+            else -> l
+        }
+
+        /**
+         * 글자로 본 언어. 한글·가나는 조금만 있어도 그 언어로 본다.
+         * strict 면(책 전체 표본) 영어 글자보다 많을 때만, 아니면(문장 하나) 한 글자라도 있으면.
+         */
+        fun scriptLocale(text: String, strict: Boolean): Locale? {
+            var hangul = 0; var kana = 0; var han = 0; var latin = 0
+            for (c in text) when (c) {
+                in '\uAC00'..'\uD7A3', in '\u3131'..'\u318E' -> hangul++
+                in '\u3040'..'\u30FF' -> kana++
+                in '\u4E00'..'\u9FFF' -> han++
+                in 'a'..'z', in 'A'..'Z' -> latin++
+            }
+            // 영어 글자는 한 글자가 한 음절보다 짧으므로 4로 나눠 견준다
+            val words = latin / 4
+            return when {
+                hangul > 0 && (!strict || hangul >= words) -> Locale.KOREA
+                kana > 0 && (!strict || kana + han >= words) -> Locale.JAPAN
+                strict && han > 0 && han >= words -> Locale.CHINA
+                else -> null
+            }
+        }
     }
 }

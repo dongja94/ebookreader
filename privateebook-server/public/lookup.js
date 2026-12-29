@@ -135,19 +135,29 @@
 
   // ---------- 소리 내어 읽기 ----------
   const RATES = [0.8, 1, 1.2, 1.5, 2];
+  // 글자로 본 언어. 한글 책인데 dc:language 가 en 으로 잘못 적힌 EPUB 이 많아, 적힌 언어보다 글자를 먼저 본다
+  function scriptLang(text, strict) {
+    const n = (re) => (text.match(re) || []).length;
+    const hangul = n(/[가-힣ㄱ-ㆎ]/g), kana = n(/[\u3040-\u30ff]/g), han = n(/[\u4e00-\u9fff]/g);
+    const words = n(/[A-Za-z]/g) / 4;
+    if (hangul && (!strict || hangul >= words)) return 'ko-KR';
+    if (kana && (!strict || kana + han >= words)) return 'ja-JP';
+    if (strict && han && han >= words) return 'zh-CN';
+    return '';
+  }
   function guessLang(content) {
+    const sample = content.blocks.slice(0, 80).map((b) => b.text || '').join(' ').slice(0, 6000);
+    const bySample = scriptLang(sample, true);
+    if (bySample) return bySample;
     const l = (content.language || '').trim();
     if (l) return l.length === 2 ? { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP', zh: 'zh-CN' }[l.toLowerCase()] || l : l;
-    const sample = content.blocks.slice(0, 80).map((b) => b.text || '').join(' ');
-    if (/[가-힣]/.test(sample)) return 'ko-KR';
-    if (/[\u3040-\u30ff]/.test(sample)) return 'ja-JP';
-    if (/[\u4e00-\u9fff]/.test(sample)) return 'zh-CN';
     return 'en-US';
   }
   const sentencesOf = (t) => (t.match(/[^.!?。！？]+[.!?。！？]+["'”’)\]]*\s*|[^.!?。！？]+$/g) || [t]).map((s) => s.trim()).filter(Boolean);
 
   PE.readAloud = (reader, content, bar, onEnd) => {
     const lang = guessLang(content);
+    const warned = new Set();
     let i = reader.position().position;
     let parts = [];
     let k = 0;
@@ -198,10 +208,16 @@
       }
       const my = ++seq;
       const u = new SpeechSynthesisUtterance(parts[k]);
-      u.lang = lang;
+      // 문장마다: 영어 책 속 한글 문장은 한국어 음성으로
+      const sl = scriptLang(parts[k], false) || lang;
+      u.lang = sl;
       u.rate = prefsRate();
-      const v = pickVoice(lang);
+      const v = pickVoice(sl);
       if (v) u.voice = v;
+      else if (speechSynthesis.getVoices().length && !warned.has(sl)) {
+        warned.add(sl);
+        toast(`이 기기·브라우저에 ${sl.startsWith('ko') ? '한국어' : sl} 음성이 없습니다. 기기 설정에서 음성 데이터를 설치하세요`);
+      }
       u.onend = () => { if (my !== seq) return; k++; speak(); };
       u.onerror = (e) => { if (my !== seq || e.error === 'interrupted' || e.error === 'canceled') return; k++; speak(); };
       speechSynthesis.speak(u);

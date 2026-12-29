@@ -468,7 +468,9 @@ private fun EpubReaderContent(book: BookEntry, content: EpubContent, onBack: () 
                                                 Box(
                                                     Modifier.fillMaxWidth().padding(
                                                         top = if (b is Block.Heading && piece.first && idx > 0) (fontSize * 0.8f).dp else 0.dp,
-                                                        bottom = if (piece.last) (fontSize * 0.75f).dp else 0.dp,
+                                                        // 문단 아래 여백은 다음 조각과의 사이에만: 페이지 마지막 조각에 붙이면
+                                                        // 남은 높이가 빠듯할 때 그 여백만큼 글이 눌려 맨 아래 줄이 잘린다
+                                                        bottom = if (piece.last && idx < page.pieces.lastIndex) (fontSize * 0.75f).dp else 0.dp,
                                                     )
                                                 ) {
                                                     TappableText(

@@ -1,5 +1,5 @@
 // 앱 화면 파일을 보관해 두고(오프라인에서도 열림) 새 버전이 있으면 받아 둔다. API 와 책 파일은 건드리지 않는다.
-const SHELL = 'pe-shell-v3';
+const SHELL = 'pe-shell-v4';
 const FILES = ['/', '/app.js', '/reader.js', '/room.js', '/lookup.js', '/style.css', '/icon.png', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
