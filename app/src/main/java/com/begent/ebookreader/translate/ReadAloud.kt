@@ -46,13 +46,63 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
     private var spoken: Locale? = null // 지금 TTS 에 정해 둔 언어 (문장마다 바꿀 때 같은 값이면 다시 정하지 않는다)
     private val missing = HashSet<String>() // 음성이 없다고 이미 알린 언어
 
-    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status -> main.post { onInit(status) } }
+    private val appContext = context.applicationContext
+
+    /** 책에 한글이 섞여 있으면(영어 책의 한글 문장 등) 한국어 음성도 있어야 한다 */
+    private val needKorean = locale.language != "ko" &&
+        texts.any { t -> t != null && t.any { it in '\uAC00'..'\uD7A3' } }
+
+    // 엔진 고르기: 기기 기본 엔진(갤럭시는 삼성 TTS)에 이 언어 음성 데이터가 없으면 그대로는 읽지 못한다.
+    // 그럴 때 기기에 있는 다른 엔진(Google TTS 등)을 차례로 열어 보고, 가장 잘 맞는 엔진으로 읽는다.
+    // (다른 엔진이 보이려면 매니페스트 <queries> 에 TTS_SERVICE 가 있어야 한다)
+    private var engine: String? = null // null = 기기 기본 엔진
+    private val scores = LinkedHashMap<String, Int>() // 열어 본 엔진의 점수
+    private var settled = false // 더 바꾸지 않고 이 엔진으로 읽는다
+
+    private var tts: TextToSpeech = create(null)
+
+    private fun create(name: String?): TextToSpeech {
+        var created: TextToSpeech? = null
+        val listener = TextToSpeech.OnInitListener { status ->
+            main.post { if (created != null && created === tts) onInit(status) }
+        }
+        created = if (name != null) TextToSpeech(appContext, listener, name) else TextToSpeech(appContext, listener)
+        return created
+    }
+
+    private fun supports(l: Locale): Boolean =
+        runCatching { tts.isLanguageAvailable(l) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+
+    private fun fullScore() = 2 + if (needKorean) 1 else 0
+
+    /** 다른 엔진으로 바꿨으면 true (그 엔진이 준비되면 onInit 이 다시 불린다) */
+    private fun switchEngine(): Boolean {
+        val all = runCatching { tts.engines.map { it.name } }.getOrDefault(emptyList())
+        // 아직 안 열어 본 엔진: Google TTS 를 먼저
+        val next = all.filter { it !in scores }.sortedBy { if (it == GOOGLE_TTS) 0 else 1 }.firstOrNull()
+        val target = next ?: scores.maxByOrNull { it.value }?.takeIf { it.value >= 0 && it.key != currentEngine() }?.key
+            ?.also { settled = true } // 다 열어 봤으니 가장 나은 엔진으로 정한다
+            ?: return false
+        runCatching { tts.shutdown() }
+        engine = target
+        tts = create(target)
+        return true
+    }
+
+    private fun currentEngine(): String = engine ?: runCatching { tts.defaultEngine }.getOrNull().orEmpty()
 
     private fun onInit(status: Int) {
+        val name = currentEngine()
         if (status != TextToSpeech.SUCCESS) {
+            scores[name] = -1
+            if (!settled && switchEngine()) return
             update { it.copy(playing = false, message = "이 기기에서 음성 읽기(TTS)를 쓸 수 없습니다") }
             return
         }
+        val score = (if (supports(locale)) 2 else 0) + (if (needKorean && supports(Locale.KOREA)) 1 else 0)
+        scores[name] = score
+        if (!settled && score < fullScore() && switchEngine()) return
+        spoken = null
         useLocale(locale)
         tts.setSpeechRate(_state.value.rate)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -223,7 +273,8 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
         spoken = l
         val r = tts.setLanguage(l)
         if ((r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) && missing.add(l.language)) {
-            update { it.copy(message = "${l.getDisplayLanguage(Locale.KOREAN)} 음성이 설치되어 있지 않습니다. 설정 → 텍스트 음성 변환에서 음성 데이터를 설치하세요") }
+            val n = l.getDisplayLanguage(Locale.KOREAN)
+            update { it.copy(message = "이 기기에 $n 읽어 주기 음성이 없습니다. 설정 → 일반 → 글자 읽어주기(TTS)에서 $n 음성 데이터를 받거나 Google 음성 엔진을 골라 주세요") }
         }
     }
 
@@ -244,6 +295,7 @@ class ReadAloud(context: Context, private val texts: List<String?>, language: St
 
     companion object {
         private val MAX_CHUNK = minOf(TextToSpeech.getMaxSpeechInputLength(), 3000)
+        private const val GOOGLE_TTS = "com.google.android.tts"
 
         /** 국가가 없으면 흔한 지역을 붙인다 (일부 TTS 엔진은 "ko" 만으로는 음성을 못 고른다) */
         fun withCountry(l: Locale): Locale = if (l.country.isNotEmpty()) l else when (l.language) {
