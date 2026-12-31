@@ -349,7 +349,7 @@ private fun CreateRoomDialog(token: String, preselect: Int?, onDismiss: () -> Un
                             )
                         }
                         Text(
-                            "방에 참가한 사람은 이 책을 받아 읽을 수 있습니다.",
+                            "방에 참가한 사람은 이 책을 받아 읽을 수 있습니다. 책을 구매하지 않은 사람이 ebook 을 받으면 저작권법 위반이 될 수 있으니, 참가자에게 각자 책을 구매하도록 안내하세요.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

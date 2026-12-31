@@ -748,9 +748,13 @@ internal fun SharingDialog(
     heading: String = "공개 설정",
     confirmText: String = "저장",
     note: String? = null,
+    /** 있으면 "종이책으로 ebook 만드는 방법" 단추를 보인다 (올리기 화면) */
+    showGuide: Boolean = false,
     onSave: (String, List<String>) -> Unit,
 ) {
     var vis by remember { mutableStateOf(initialVisibility) }
+    var guide by remember { mutableStateOf(false) }
+    if (guide) EbookGuideDialog { guide = false }
     // 고른 사람만 공유한다. 검색 결과를 눌러야 추가되므로 아이디를 잘못 칠 일이 없다
     val picked = remember { mutableStateListOf<PUserHit>().apply { addAll(initialUsers.map { PUserHit(it, "") }) } }
     var term by remember { mutableStateOf("") }
@@ -772,6 +776,13 @@ internal fun SharingDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(bookTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(8.dp))
+                note?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                }
+                if (showGuide) {
+                    TextButton(onClick = { guide = true }) { Text("종이책으로 ebook 만드는 방법") }
+                }
                 listOf(
                     Triple("private", "비공개", "나만 봅니다"),
                     Triple("users", "특정 사용자", "검색해서 고른 사용자에게 보입니다"),

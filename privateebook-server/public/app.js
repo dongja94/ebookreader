@@ -713,8 +713,9 @@ function uploadView(main) {
         h('label', { class: 'field' }, '저자 (파일 하나일 때만)', author)),
       h('div', { class: 'row' }, h('label', { class: 'field' }, '공개 범위', visSel)),
       shareField,
-      h('div', { class: 'muted', text: '같은 계정에 똑같은 파일을 다시 올리면 새로 만들지 않고 기존 것을 그대로 둡니다. 공개 범위는 나중에 "공개 설정" 에서 바꿀 수 있습니다.' })),
-    drop, queue);
+      h('div', { class: 'muted', text: '같은 계정에 똑같은 파일을 다시 올리면 새로 만들지 않고 기존 것을 그대로 둡니다. 공개 범위는 나중에 "공개 설정" 에서 바꿀 수 있습니다.' }),
+      h('p', { class: 'notice', text: '직접 만든 ebook 을 "특정 사용자" 나 "전체 공개" 로 올리면 저작권법 위반이 될 수 있습니다. 저작권이 있는 책은 비공개로 두세요.' })),
+    drop, queue, makeEbookGuide());
 
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
@@ -752,6 +753,25 @@ function uploadView(main) {
     title.value = '';
     author.value = '';
   }
+}
+
+// 종이책으로 ebook 만드는 방법과 저작권 안내 (안드로이드 앱의 EbookGuide.kt 와 같은 내용)
+function makeEbookGuide() {
+  return h('div', { class: 'panel' },
+    h('h3', { text: '종이책으로 ebook 만드는 방법' }),
+    h('ol', {},
+      h('li', { text: '밝은 곳에서 책을 펼쳐 놓고 휴대폰으로 동영상 촬영을 시작합니다.' }),
+      h('li', { text: '한 페이지씩 천천히 넘기면서, 페이지마다 1~2초씩 글자가 흔들리지 않고 또렷하게 보이도록 찍습니다.' }),
+      h('li', { text: '찍은 동영상 파일을 PC 로 옮깁니다 (예: D:\\책\\책제목.mp4).' }),
+      h('li', {}, 'PC 의 ', h('a', { href: 'https://claude.ai/download', target: '_blank', rel: 'noopener', text: 'Claude Desktop' }),
+        ' 에서 파일 위치를 알려 주고 "D:\\책\\책제목.mp4 는 책을 한 페이지씩 넘기며 찍은 동영상이야. 이 파일로 EPUB ebook 을 만들어 줘" 라고 요청합니다. Claude 가 동영상에서 페이지를 뽑아 글자를 읽고 EPUB 파일을 만들어 줍니다. Gemini 를 쓴다면 ',
+        h('a', { href: 'https://antigravity.google', target: '_blank', rel: 'noopener', text: 'Antigravity' }), ' 에서 같은 방법으로 할 수 있습니다.'),
+      h('li', { text: '만들어진 EPUB 파일을 위의 올리기 칸에 올리면 됩니다.' })),
+    h('h3', { text: '저작권 안내' }),
+    h('ul', {},
+      h('li', { text: '내가 가진 책을 나 혼자 읽으려고 ebook 으로 만드는 것은 개인적 이용이라 문제가 되지 않습니다.' }),
+      h('li', { text: '만든 ebook 을 다른 사람에게 보내거나, "특정 사용자" 공유·"전체 공개" 로 올리면 저작권법 위반이 될 수 있습니다.' }),
+      h('li', { text: '독서토론방을 만들면 참가자가 그 ebook 을 받을 수 있습니다. 책을 구매하지 않은 사람이 ebook 을 받으면 저작권법 위반이 될 수 있으니, 참가자는 각자 책을 구매한 뒤 받도록 안내하세요.' })));
 }
 
 function uploadFile(file, params, onProgress) {

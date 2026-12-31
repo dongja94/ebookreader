@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -76,6 +77,8 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<BookEntry?>(null) }
+    var guide by remember { mutableStateOf(false) }
+    if (guide) EbookGuideDialog { guide = false }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -103,6 +106,9 @@ fun LibraryScreen(
             TopAppBar(
                 title = { Text("내 서재") },
                 actions = {
+                    IconButton(onClick = { guide = true }) {
+                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, "종이책으로 ebook 만드는 방법")
+                    }
                     if (onCheckUpdate != null) {
                         IconButton(onClick = onCheckUpdate) {
                             androidx.compose.material3.BadgedBox(badge = { if (updateAvailable) androidx.compose.material3.Badge() }) {
@@ -127,7 +133,7 @@ fun LibraryScreen(
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (books.isEmpty()) {
-                EmptyLibrary(Modifier.align(Alignment.Center))
+                EmptyLibrary(Modifier.align(Alignment.Center), onGuide = { guide = true })
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(112.dp),
@@ -175,7 +181,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun EmptyLibrary(modifier: Modifier) {
+private fun EmptyLibrary(modifier: Modifier, onGuide: () -> Unit) {
     Column(modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             Icons.AutoMirrored.Outlined.MenuBook, null,
@@ -192,6 +198,8 @@ private fun EmptyLibrary(modifier: Modifier) {
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onGuide) { Text("종이책으로 ebook 만드는 방법") }
     }
 }
 

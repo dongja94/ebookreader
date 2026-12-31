@@ -262,6 +262,8 @@ fun AppRoot(incoming: MutableStateFlow<Uri?>, incomingRoom: MutableStateFlow<Str
             onDismiss = { uploadUri = null },
             heading = "ebook 올리기 — 공개 범위",
             confirmText = "올리기",
+            note = SHARE_COPYRIGHT_NOTE,
+            showGuide = true,
         ) { vis, users ->
             uploadUri = null
             uploadPicked(uri, vis, users)

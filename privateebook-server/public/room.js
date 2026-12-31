@@ -606,7 +606,8 @@
         h('div', { class: 'ph small' }, h('span', { text: room.book.title })),
         h('div', {}, h('strong', { text: room.book.title }), h('div', { class: 'muted', text: room.book.author || '' }),
           h('div', { class: 'muted', text: `방장 ${room.ownerName || room.owner} · 참가자 ${room.memberCount}명` }))),
-      h('p', { class: 'muted', text: `참가 방식: ${JOIN_LABEL[room.joinMode]}` }));
+      h('p', { class: 'muted', text: `참가 방식: ${JOIN_LABEL[room.joinMode]}` }),
+      h('p', { class: 'notice', text: '참가하면 이 책의 ebook 을 받아 읽을 수 있습니다. 책을 구매하지 않고 ebook 을 받으면 저작권법 위반이 될 수 있으니, 책을 구매한 뒤 참가하세요.' }));
     if (!state.me) {
       card.append(h('p', { text: '참가하려면 Begent 계정으로 로그인하세요. 계정이 없으면 로그인 화면에서 만들 수 있습니다.' }),
         h('div', { class: 'btns' },
@@ -1240,7 +1241,7 @@
       { name: 'joinMode', label: '참가 방식', type: 'select', value: 'open', options: Object.entries(JOIN_LABEL).map(([value, label]) => ({ value, label })),
         onchange: (val, inputs) => { inputs.password.closest('label').hidden = val !== 'password'; } },
       { name: 'password', label: '참가 비밀번호 (4자 이상)', type: 'password', autocomplete: 'new-password' },
-    ], '만들기', '방에 참가한 사람은 이 책을 받아 읽을 수 있습니다.');
+    ], '만들기', '방에 참가한 사람은 이 책을 받아 읽을 수 있습니다. 책을 구매하지 않은 사람이 ebook 을 받으면 저작권법 위반이 될 수 있으니, 참가자에게 각자 책을 구매하도록 안내하세요.');
     if (!v) return;
     try {
       const r = await api('POST', '/api/rooms', { ...v, bookId: Number(v.bookId) });
