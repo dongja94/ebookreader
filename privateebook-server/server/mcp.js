@@ -1,4 +1,4 @@
-// 원격 MCP 서버 (Streamable HTTP, JSON 응답). claude.ai·Claude 앱의 커스텀 커넥터가 책 본문·코멘트를 읽고 코멘트를 남긴다.
+// 원격 MCP 서버 (Streamable HTTP, JSON 응답). Claude·ChatGPT·Gemini 의 커스텀 커넥터가 책 본문·코멘트를 읽고 코멘트를 남긴다.
 import fs from 'node:fs';
 import { bookText, anchorOf } from './text.js';
 
@@ -12,11 +12,13 @@ const INSTRUCTIONS = `개인 ebook(privateebook) 서버입니다. 사용자의 �
 - 본문의 [숫자] 는 문단 번호(위치)입니다. 인용하거나 코멘트를 남길 때 이 번호를 쓰세요.
 - 다른 사람(토론방 참가자)의 생각이 궁금하면 get_comments 로 코멘트를 보세요.
 - add_comment 는 사용자가 코멘트로 남겨 달라고 할 때만 쓰세요. 기본은 나만 보기이고, 사용자가 원하면 토론방에 공유합니다.
-- 아직 읽지 않은 뒷부분 내용(결말 등)은 사용자가 원할 때만 말하세요.`;
+- 아직 읽지 않은 뒷부분 내용(결말 등)은 사용자가 원할 때만 말하세요.
+- "[개인 ebook]" 으로 시작하는 요청은 앱에서 보낸 것입니다. 적힌 책 번호와 문단 범위를 그대로 read_book·get_comments 에 쓰세요.
+- 요청 끝에 "[개인 ebook 아이디: x]" 가 있으면 모든 도구 호출에 user="x" 를 넣으세요.`;
 
 // 이 커넥터 계정에 다른 사용자를 맡긴 사람이 있을 때 덧붙이는 안내
 const DELEGATE = (me, names) => `
-이 커넥터는 "${me}" 계정으로 연결되어 있고, 아래 사용자들이 이 계정을 자기 "Claude 커넥터 계정" 으로 지정했습니다: ${names}
+이 커넥터는 "${me}" 계정으로 연결되어 있고, 아래 사용자들이 이 계정을 자기 "AI 커넥터 계정" 으로 지정했습니다: ${names}
 - 사용자가 자기 개인 ebook 아이디(ID)를 알려 주면(예: "내 ID 는 hong", "hong 으로 해 줘") 그 대화의 모든 도구 호출에 user="hong" 을 넣으세요. 그러면 그 사람의 책·읽은 위치·코멘트로 처리되고, 코멘트도 그 사람 이름으로 남습니다.
 - 아이디를 말하지 않으면 user 를 비우세요 ("${me}" 계정으로 처리). 누구인지 애매하면 추측하지 말고 아이디를 물어보세요.
 - 대신할 수 있는 사용자 목록은 managed_users 로 봅니다.`;
@@ -85,7 +87,7 @@ export function mcpRoutes(ctx) {
   // 도구의 user 인자: 이 커넥터 계정에 자기를 맡긴 사용자로 대신 처리한다
   const USER_ARG = {
     type: 'string',
-    description: '이 사용자로 처리 (개인 ebook 아이디). 사용자가 자기 아이디를 알려 줬을 때만 넣고, 아니면 비운다. 이 커넥터 계정을 "Claude 커넥터 계정" 으로 지정한 사용자만 된다 (managed_users).',
+    description: '이 사용자로 처리 (개인 ebook 아이디). 사용자가 자기 아이디를 알려 줬을 때만 넣고, 아니면 비운다. 이 커넥터 계정을 "AI 커넥터 계정" 으로 지정한 사용자만 된다 (managed_users).',
   };
   function actAs(auth, a) {
     const name = String(a.user ?? '').trim().replace(/^@/, '');
@@ -93,7 +95,7 @@ export function mcpRoutes(ctx) {
     const u = q.userByNameCi.get(name);
     // 없는 아이디와 맡지 않은 아이디를 같은 말로 (아이디가 있는지 알려 주지 않는다)
     if (!u || u.claude_agent_id !== auth.user.id) {
-      err(`"${name}" 은(는) 이 커넥터 계정(${auth.user.username})이 대신할 수 있는 사용자가 아닙니다. 그 사람이 개인 ebook 의 "AI 연결" 화면에서 Claude 커넥터 계정으로 "${auth.user.username}" 을(를) 지정해야 합니다. 대신할 수 있는 사용자는 managed_users 로 확인하세요.`);
+      err(`"${name}" 은(는) 이 커넥터 계정(${auth.user.username})이 대신할 수 있는 사용자가 아닙니다. 그 사람이 개인 ebook 의 "AI 연결" 화면에서 AI 커넥터 계정으로 "${auth.user.username}" 을(를) 지정해야 합니다. 대신할 수 있는 사용자는 managed_users 로 확인하세요.`);
     }
     return { user: { id: u.id, username: u.username, name: u.name || '', isAdmin: false }, kind: auth.kind, via: auth.user };
   }
@@ -101,14 +103,14 @@ export function mcpRoutes(ctx) {
   // ---------- 도구 ----------
   const tools = {
     managed_users: {
-      description: '이 커넥터 계정이 대신 처리할 수 있는 사용자 목록 (이 계정을 자기 "Claude 커넥터 계정" 으로 지정한 사람들). 다른 도구에 user=<아이디> 로 넣으면 그 사람으로 처리된다.',
+      description: '이 커넥터 계정이 대신 처리할 수 있는 사용자 목록 (이 계정을 자기 "AI 커넥터 계정" 으로 지정한 사람들). 다른 도구에 user=<아이디> 로 넣으면 그 사람으로 처리된다.',
       inputSchema: { type: 'object', properties: {} },
       annotations: { title: '대신할 수 있는 사용자', readOnlyHint: true },
       self: true,
       run(auth) {
         const list = q.managedBy.all(auth.user.id);
         const me = `커넥터 계정: ${auth.user.name || auth.user.username} (${auth.user.username}) — user 를 비우면 이 계정으로 처리합니다.`;
-        if (!list.length) return `${me}\n이 계정을 Claude 커넥터 계정으로 지정한 사용자가 없습니다.`;
+        if (!list.length) return `${me}\n이 계정을 AI 커넥터 계정으로 지정한 사용자가 없습니다.`;
         return `${me}\n대신할 수 있는 사용자 ${list.length}명 (user 에 아이디를 넣으세요):\n${list.map((u) => `- ${u.username}${u.name ? ` (${u.name})` : ''}`).join('\n')}`;
       },
     },

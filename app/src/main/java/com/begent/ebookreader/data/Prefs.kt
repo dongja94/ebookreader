@@ -35,7 +35,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("pageMode", true)
         set(v) = sp.edit { putBoolean("pageMode", v) }
 
-    /** AI 에게 묻기: 마지막으로 고른 곳 (CLAUDE, CHATGPT, OTHER) */
+    /** AI 에게 묻기: 마지막으로 고른 곳 (api:claude, ai:gemini, OTHER 등) */
     var aiTarget: String
         get() = sp.getString("aiTarget", "CLAUDE") ?: "CLAUDE"
         set(v) = sp.edit { putString("aiTarget", v) }
@@ -70,6 +70,8 @@ object AppGraph {
         private set
     lateinit var prefs: Prefs
         private set
+    lateinit var ai: AiConfig
+        private set
 
     lateinit var app: Context
         private set
@@ -78,5 +80,6 @@ object AppGraph {
         app = context.applicationContext
         library = Library(context.applicationContext)
         prefs = Prefs(context.applicationContext)
+        ai = AiConfig(context.applicationContext)
     }
 }

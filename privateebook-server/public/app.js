@@ -226,8 +226,47 @@ function currentView() {
   return VIEWS[v] ? v : 'books';
 }
 
+// ---------- 내 계정 실시간 (AI 가 커넥터로 남긴 코멘트 등) ----------
+// 서버 GET /api/me/events (SSE). 화면은 onLive(이름, fn) 으로 듣고, 떠날 때 돌려받은 함수로 끊는다
+const liveBus = new EventTarget();
+const LIVE_EVENTS = ['hello', 'comment-added'];
+let liveEs = null;
+function startLive() {
+  if (liveEs || !state.me || !window.EventSource) return;
+  const es = new EventSource('/api/me/events');
+  liveEs = es;
+  for (const ev of LIVE_EVENTS) {
+    es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch { /* 빈 값 */ } liveBus.dispatchEvent(new CustomEvent(ev, { detail: d })); });
+  }
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED && liveEs === es) { liveEs = null; setTimeout(startLive, 5000); } };
+}
+function stopLive() { if (liveEs) liveEs.close(); liveEs = null; }
+function onLive(ev, fn) {
+  const f = (e) => fn(e.detail);
+  liveBus.addEventListener(ev, f);
+  return () => liveBus.removeEventListener(ev, f);
+}
+
+// 로그인 뒤 한 번: 커넥터가 연결된 AI 를 켜고, 대리 커넥터 계정을 쓰면 요청 글에 붙일 내 아이디를 기억한다
+async function syncAi() {
+  if (!window.PEAI || !state.me) return;
+  try { await PEAI.refreshConnected(); } catch { /* 다음에 */ }
+  try { const r = await api('GET', '/api/me/claude'); PEAI.aiConf.forUser = r.agent ? r.me.username : ''; } catch { /* 다음에 */ }
+}
+let aiSyncedFor = null;
+// 다른 탭에서 커넥터를 연결하고 돌아왔을 때
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !state.me || !window.PEAI) return;
+  PEAI.refreshConnected().catch(() => {});
+  startLive();
+});
+
 function render() {
   if (window.PE && PE.leaveView) PE.leaveView();
+  if (state.me) {
+    startLive();
+    if (aiSyncedFor !== state.me.id) { aiSyncedFor = state.me.id; syncAi(); }
+  } else { stopLive(); aiSyncedFor = null; }
   const root = $('#app');
   // 초대 링크 /r/<code>: 로그인하지 않아도 방 소개는 보이고, 로그인·가입 후 같은 주소로 돌아온다
   if (location.hash === '#sso-link') {
@@ -793,81 +832,146 @@ function uploadFile(file, params, onProgress) {
   });
 }
 
-// ----- AI 연결 (Claude 커스텀 커넥터) -----
+// ----- AI 연결: 커넥터 방식(내 Claude·ChatGPT·Gemini 구독) + API 키 방식(내 키로 바로) -----
 function aiView(main) {
+  const { AIS, API_AIS, aiConf } = PEAI;
   const url = `${SITE}/mcp`;
   const list = h('div');
+  const aisBox = h('div', { class: 'ai-list' });
+  const apiBox = h('div', { class: 'ai-list' });
   const agentPanel = h('div', { class: 'panel' });
+  let connected = aiConf.connected;
   main.append(
-    h('div', { class: 'head' }, h('h2', { text: 'AI 연결 — Claude 와 책 이야기하기' })),
+    h('div', { class: 'head' }, h('h2', { text: 'AI 연결 — AI 와 책 이야기하기' })),
     h('div', { class: 'panel' },
-      h('p', { text: 'Claude 에 이 사이트를 "커넥터" 로 한 번 연결해 두면, 휴대폰 Claude 앱·PC Claude Desktop·claude.ai 어디서든 "지금 읽는 부분 얘기하자" 라고만 해도 Claude 가 내 책 본문과 코멘트를 직접 읽고 대화합니다. 각자 자기 Claude 계정(구독)으로 쓰므로 API 요금이 없습니다.' }),
+      h('p', { text: '읽다가 문단을 누르고 "AI 에게 묻기" 를 고르면 AI 와 그 부분을 이야기할 수 있습니다. 두 가지 방법이 있고, 둘 다 켜 두면 물을 때마다 고를 수 있습니다.' }),
+      h('ul', {},
+        h('li', {}, h('strong', { text: '커넥터 (추천, 추가 요금 없음)' }), ' — 내 Claude·ChatGPT·Gemini 에 이 사이트를 한 번 연결해 두면, 그 AI 가 내 책 본문·읽은 위치·코멘트를 직접 읽고 대화합니다. 휴대폰 앱에서 "지금 읽는 부분 얘기하자" 라고만 해도 됩니다.'),
+        h('li', {}, h('strong', { text: 'API 키 (선택)' }), ' — Claude·GPT·Gemini API 키를 넣으면 이 화면을 떠나지 않고 바로 답을 받습니다. 사용한 만큼 그 회사에 요금이 나옵니다.')),
       h('h3', { class: 'mt', text: '커넥터 주소' }),
       h('div', { class: 'row' }, h('code', { class: 'ai-url', text: url }), h('button', { class: 'btn', text: '복사', onclick: () => copy(url) }))),
+    h('div', { class: 'panel' },
+      h('h3', { text: '쓰는 AI (커넥터)' }),
+      h('p', { class: 'muted', text: '켠 AI 가 "AI 에게 묻기" 목록에 나옵니다. 커넥터를 연결하면 자동으로 켜집니다. 연결 방법은 각 AI 를 펼쳐 보세요.' }),
+      aisBox),
     agentPanel,
     h('div', { class: 'panel' },
-      h('h3', { text: '처음 한 번 연결하기' }),
-      h('ol', {},
-        h('li', {}, 'PC 브라우저나 Claude Desktop 에서 ', h('a', { href: 'https://claude.ai/customize/connectors', target: '_blank', rel: 'noopener', text: 'claude.ai/customize/connectors' }), ' (맞춤 설정 → 커넥터) 를 엽니다. 휴대폰 앱에서는 추가가 잘 안 되므로 PC 에서 하세요.'),
-        h('li', { text: '"+ 추가" → "커스텀 커넥터 추가" (또는 "Custom" → "Web") 를 고르고, 이름은 "개인 ebook", 주소는 위의 커넥터 주소를 넣습니다. 로그인 방식을 물으면 OAuth 를 고릅니다 (클라이언트 ID 칸은 비워 둡니다).' }),
-        h('li', { text: '"연결" 을 누르면 이 사이트의 연결 허용 화면이 뜹니다. Begent 계정으로 로그인하고 "허용" 을 누릅니다. (위의 Claude 커넥터 계정을 지정했다면 이 단계는 그 계정 주인이 한 번만 하면 되고, 나는 그 Claude 에게 내 아이디만 알려 주면 됩니다.)' }),
-        h('li', { text: '끝. 같은 Claude 계정이면 휴대폰 Claude 앱과 Claude Desktop 에서도 바로 쓸 수 있습니다.' })),
-      h('p', { class: 'muted', text: '회사·단체의 Claude(Team·Enterprise)는 소유자(Owner)가 먼저 조직 설정 → 커넥터에 추가해야 하고, 그 뒤 각자 커넥터 화면에서 "연결" 을 누릅니다. 무료 플랜은 커스텀 커넥터를 1개까지 쓸 수 있습니다.' })),
+      h('h3', { text: 'AI API 키 (선택)' }),
+      h('p', { class: 'muted', text: window.PEApp ? '키는 이 휴대폰(앱)에만 저장되고 서버로 보내지 않습니다. 앱의 책 읽기 화면 "AI 에게 묻기" 에서도 씁니다.' : '키는 이 기기(브라우저)에만 저장되고 서버로 보내지 않습니다. 기기마다 따로 넣어야 합니다.' }),
+      apiBox),
     h('div', { class: 'panel' },
-      h('h3', { text: '이렇게 말해 보세요' }),
+      h('h3', { text: '커넥터로 이렇게 말해 보세요' }),
       h('ul', {},
         h('li', { text: '"지금 읽는 책, 읽은 데까지 줄거리 정리해 줘"' }),
         h('li', { text: '"방금 읽은 장면에서 주인공은 왜 그렇게 행동했을까? 같이 토론하자"' }),
         h('li', { text: '"토론방 사람들 코멘트 보고 의견이 어떻게 갈리는지 알려 줘"' }),
-        h('li', { text: '"우리가 이야기한 내용 정리해서 이 문단에 코멘트로 남겨 줘" (나만 보기, 원하면 토론방에 공유)' })),
-      h('p', { class: 'muted', text: 'Claude 가 읽을 수 있는 것: 내 책·공유받은 책·참가한 토론방 책의 본문(EPUB), 읽은 위치, 내 코멘트와 참가한 토론방의 코멘트·내 책갈피. 책을 지우거나 공유를 바꾸는 일은 할 수 없습니다. PDF 는 본문 글자를 꺼낼 수 없습니다.' })),
+        h('li', { text: '"우리가 이야기한 내용 정리해서 이 문단에 코멘트로 남겨 줘" (나만 보기, 원하면 토론방에 공유) — 남긴 코멘트는 열어 둔 책 화면에 바로 나타납니다' })),
+      h('p', { class: 'muted', text: 'AI 가 읽을 수 있는 것: 내 책·공유받은 책·참가한 토론방 책의 본문(EPUB), 읽은 위치, 내 코멘트와 참가한 토론방의 코멘트·내 책갈피. 책을 지우거나 공유를 바꾸는 일은 할 수 없습니다. PDF 는 본문 글자를 꺼낼 수 없습니다.' })),
     h('div', { class: 'panel' },
       h('h3', { text: '연결된 AI' }),
       list));
 
+  function drawAis() {
+    const on = aiConf.enabled;
+    aisBox.replaceChildren(...Object.entries(AIS).map(([k, a]) => {
+      const box = h('input', { type: 'checkbox', checked: on.includes(k) });
+      box.addEventListener('change', () => {
+        const next = box.checked ? [...aiConf.enabled, k] : aiConf.enabled.filter((x) => x !== k);
+        if (!next.length) { box.checked = true; toast('AI 를 하나는 켜 두어야 합니다', true); return; }
+        aiConf.enabled = next;
+      });
+      const isOn = connected.includes(k);
+      return h('details', { class: 'ai-item' },
+        h('summary', {},
+          h('label', { class: 'check', onclick: (e) => e.stopPropagation() }, box, ` ${a.icon} ${a.name}`),
+          h('span', { class: `tag${isOn ? ' on' : ''}`, text: isOn ? '커넥터 연결됨' : '연결 안 됨' })),
+        h('p', { text: a.summary }),
+        h('ol', {}, a.steps.map((t) => h('li', { text: t }))),
+        a.limits.length ? h('ul', { class: 'muted' }, a.limits.map((t) => h('li', { text: t }))) : '',
+        a.verified ? '' : h('p', { class: 'muted', text: '※ 이 AI 의 커넥터 연결은 아직 직접 확인하지 않았습니다. 안 되면 알려 주세요.' }),
+        h('div', { class: 'btns left' },
+          h('a', { class: 'btn small', href: a.setupUrl, target: '_blank', rel: 'noopener', text: `${a.name} 커넥터 설정 열기` }),
+          h('button', { class: 'btn small', text: '커넥터 주소 복사', onclick: () => copy(url) })));
+    }));
+  }
+
+  function drawApis() {
+    apiBox.replaceChildren(...Object.entries(API_AIS).map(([p, a]) => {
+      const has = !!aiConf.keyOf(p);
+      const key = h('input', { type: 'password', autocomplete: 'off', placeholder: has ? '저장된 키 있음 (바꾸려면 새로 입력)' : a.keyHint, spellcheck: 'false' });
+      const model = h('select', {}, a.models.map(([id, label, price]) => h('option', { value: id, text: `${label} (${price})`, selected: id === aiConf.modelOf(p) })));
+      const cost = h('p', { class: 'muted' });
+      const drawCost = () => { cost.textContent = `질문 한 번에 ${a.cost[model.value] || '조금'} 정도 (본문 양에 따라 다름). 가격은 토큰 100만 개당 입력 / 출력.`; };
+      model.addEventListener('change', () => { aiConf.setModel(p, model.value); drawCost(); });
+      drawCost();
+      return h('details', { class: 'ai-item' },
+        h('summary', {}, h('span', { text: `${a.icon} ${a.name}` }), h('span', { class: `tag${has ? ' on' : ''}`, text: has ? '키 있음' : '키 없음' })),
+        h('label', { class: 'field' }, `${a.vendor} API 키`, key),
+        h('label', { class: 'field' }, '모델', model),
+        cost,
+        h('div', { class: 'btns left' },
+          h('button', { class: 'btn small primary', text: '저장', onclick: () => {
+            if (!key.value.trim() && !has) return toast('키를 넣으세요', true);
+            if (key.value.trim()) aiConf.setKey(p, key.value);
+            aiConf.setModel(p, model.value);
+            toast(`${a.name} API 를 저장했습니다 (이 기기에만)`);
+            drawApis();
+          } }),
+          has && h('button', { class: 'btn small danger', text: '키 지우기', onclick: () => { aiConf.setKey(p, ''); toast('지웠습니다'); drawApis(); } }),
+          h('a', { class: 'btn small', href: a.keyUrl, target: '_blank', rel: 'noopener', text: '키 받기' })),
+        h('p', { class: 'muted', text: `사용한 만큼 ${a.vendor} 에 요금이 나옵니다. 키를 남과 나누지 마세요.` }));
+    }));
+  }
+
   async function load() {
     try {
-      const { connections } = await api('GET', '/api/connections');
-      if (!connections.length) return list.replaceChildren(h('p', { class: 'muted', text: '연결된 AI 가 없습니다.' }));
+      const r = await PEAI.refreshConnected();
+      connected = r.connected;
+      drawAis();
+      const grants = r.grants;
+      if (!grants.length) return list.replaceChildren(h('p', { class: 'muted', text: '연결된 AI 가 없습니다.' }));
       list.replaceChildren(h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: '앱' }), h('th', { text: '연결한 때' }), h('th', { text: '마지막 사용' }), h('th'))),
-        h('tbody', {}, connections.map((c) => h('tr', {},
-          h('td', { text: c.name }), h('td', { text: fmtDateTime(c.createdAt) }), h('td', { text: fmtDateTime(c.lastUsed) }),
+        h('tbody', {}, grants.map((c) => h('tr', {},
+          h('td', { text: c.ai ? `${AIS[c.ai].icon} ${c.name}` : c.name }), h('td', { text: fmtDateTime(c.createdAt) }), h('td', { text: fmtDateTime(c.lastUsed) }),
           h('td', {}, h('div', { class: 'btns' }, h('button', {
             class: 'btn small danger', text: '연결 끊기',
             onclick: async () => {
               if (!confirm(`"${c.name}" 연결을 끊을까요? 그 AI 는 더 이상 내 책을 읽을 수 없습니다.`)) return;
-              try { await api('DELETE', `/api/connections/${c.id}`); toast('연결을 끊었습니다'); load(); } catch (e) { toast(e.message, true); }
+              try { await api('DELETE', `/api/ai/grants/${c.id}`); toast('연결을 끊었습니다'); load(); } catch (e) { toast(e.message, true); }
             },
           }))))))));
     } catch (e) { list.replaceChildren(h('p', { class: 'error', text: e.message })); }
   }
+  drawAis();
+  drawApis();
   load();
   loadAgent();
 
-  // ----- Claude 커넥터 계정: 비우면 내 계정으로, 지정하면 그 계정으로 로그인한 Claude 가 내 아이디로 나를 대신한다 -----
+  // ----- AI 커넥터 계정: 비우면 내 계정으로, 지정하면 그 계정으로 연결된 AI 가 내 아이디로 나를 대신한다 -----
   async function loadAgent() {
     let info;
     try { info = await api('GET', '/api/me/claude'); } catch (e) { return agentPanel.replaceChildren(h('p', { class: 'error', text: e.message })); }
     paintAgent(info);
   }
   async function saveAgent(username) {
-    try { paintAgent(await api('PUT', '/api/me/claude', { username })); toast(username ? 'Claude 커넥터 계정을 지정했습니다' : '지정을 풀었습니다'); } catch (e) { toast(e.message, true); }
+    try { paintAgent(await api('PUT', '/api/me/claude', { username })); toast(username ? 'AI 커넥터 계정을 지정했습니다' : '지정을 풀었습니다'); } catch (e) { toast(e.message, true); }
   }
   function paintAgent({ me, agent, managed }) {
+    PEAI.aiConf.forUser = agent ? me.username : ''; // "AI 에게 묻기" 요청 글 끝에 내 아이디를 붙인다
     const say = `내 개인 ebook 아이디는 ${me.username} 이야. 개인 ebook 커넥터를 쓸 때 이 아이디로 해 줘.`;
     const label = (u) => `${u.name ? `${u.name} ` : ''}(${u.username})`;
     const picker = userPicker([], { single: true });
     const kids = [
-      h('h3', { text: 'Claude 커넥터 계정' }),
-      h('p', { class: 'muted', text: '비워 두면 Claude 커넥터에 내 계정으로 로그인해서 씁니다. 다른 계정(예: 가족·팀이 함께 쓰는 Claude 에 연결된 계정)을 적으면, 그 계정으로 로그인한 Claude 에게 내 아이디를 알려 주는 것만으로 Claude 가 내 책을 읽고 내 이름으로 코멘트를 남길 수 있습니다.' }),
+      h('h3', { text: 'AI 커넥터 계정 (선택)' }),
+      h('p', { class: 'muted', text: '비워 두면 AI 커넥터에 내 계정으로 로그인해서 씁니다. 다른 계정(예: 가족·팀이 함께 쓰는 Claude·ChatGPT·Gemini 에 연결된 계정)을 적으면, 그 AI 에게 내 아이디를 알려 주는 것만으로 AI 가 내 책을 읽고 내 이름으로 코멘트를 남길 수 있습니다.' }),
     ];
     if (agent) {
       kids.push(
         h('p', {}, '지정한 계정: ', h('strong', { text: label(agent) })),
-        h('p', { text: `이 계정으로 연결된 Claude 에서 아래처럼 먼저 말하세요. Claude 가 내 아이디(${me.username})로 개인 ebook 을 엽니다.` }),
+        h('p', { text: `"AI 에게 묻기" 로 보내는 글에는 내 아이디(${me.username})가 자동으로 붙습니다. AI 와 직접 대화할 때는 아래처럼 먼저 말하세요.` }),
         h('div', { class: 'row' }, h('code', { class: 'ai-url', text: say }), h('button', { class: 'btn', text: '복사', onclick: () => copy(say) })),
-        h('p', { class: 'muted', text: 'Claude 의 "맞춤 설정 → 개인 선호" 나 프로젝트 지침에 넣어 두면 매번 말하지 않아도 됩니다. 단, 같은 Claude 를 함께 쓰는 사람은 각자 자기 아이디를 말해야 합니다.' }));
+        h('p', { class: 'muted', text: 'AI 의 개인 설정(예: Claude 의 "맞춤 설정 → 개인 선호")이나 프로젝트 지침에 넣어 두면 매번 말하지 않아도 됩니다. 단, 같은 AI 를 함께 쓰는 사람은 각자 자기 아이디를 말해야 합니다.' }));
     } else {
       kids.push(h('p', {}, '지정한 계정: ', h('strong', { text: '없음 — 내 계정으로 연결해서 씁니다' })));
     }
@@ -879,15 +983,15 @@ function aiView(main) {
           onclick: () => {
             const [name] = picker.value;
             if (!name) return toast('계정을 검색해서 고르세요', true);
-            if (!confirm(`"${name}" 계정을 Claude 커넥터 계정으로 지정할까요?\n\n그 계정으로 연결된 Claude 는 내 아이디만 알면 내 책·공유받은 책·참가한 토론방 책의 본문, 읽은 위치, 내 코멘트(나만 보기 포함)·책갈피를 읽고 내 이름으로 코멘트를 남길 수 있습니다. 믿을 수 있는 계정만 지정하세요.`)) return;
+            if (!confirm(`"${name}" 계정을 AI 커넥터 계정으로 지정할까요?\n\n그 계정으로 연결된 AI 는 내 아이디만 알면 내 책·공유받은 책·참가한 토론방 책의 본문, 읽은 위치, 내 코멘트(나만 보기 포함)·책갈피를 읽고 내 이름으로 코멘트를 남길 수 있습니다. 믿을 수 있는 계정만 지정하세요.`)) return;
             saveAgent(name);
           },
         }),
-        agent && h('button', { class: 'btn', text: '지정 풀기', onclick: () => { if (confirm('지정을 풀까요? 그 계정의 Claude 는 더 이상 나를 대신할 수 없습니다.')) saveAgent(''); } })));
+        agent && h('button', { class: 'btn', text: '지정 풀기', onclick: () => { if (confirm('지정을 풀까요? 그 계정의 AI 는 더 이상 나를 대신할 수 없습니다.')) saveAgent(''); } })));
     if (managed.length) {
       kids.push(
-        h('h3', { class: 'mt', text: `나를 Claude 커넥터 계정으로 지정한 사용자 (${managed.length}명)` }),
-        h('p', { class: 'muted', text: '내 계정으로 연결한 Claude 에게 이 사람들이 자기 아이디를 알려 주면, Claude 가 그 사람의 책으로 처리합니다. 맡고 싶지 않으면 빼세요.' }),
+        h('h3', { class: 'mt', text: `나를 AI 커넥터 계정으로 지정한 사용자 (${managed.length}명)` }),
+        h('p', { class: 'muted', text: '내 계정으로 연결한 AI 에게 이 사람들이 자기 아이디를 알려 주면, AI 가 그 사람의 책으로 처리합니다. 맡고 싶지 않으면 빼세요.' }),
         h('table', {},
           h('thead', {}, h('tr', {}, h('th', { text: '아이디' }), h('th', { text: '이름' }), h('th'))),
           h('tbody', {}, managed.map((u) => h('tr', {},
@@ -895,7 +999,7 @@ function aiView(main) {
             h('td', {}, h('div', { class: 'btns' }, h('button', {
               class: 'btn small danger', text: '빼기',
               onclick: async () => {
-                if (!confirm(`${label(u)} 을(를) 뺄까요? 내 Claude 커넥터로 그 사람을 대신할 수 없게 됩니다.`)) return;
+                if (!confirm(`${label(u)} 을(를) 뺄까요? 내 AI 커넥터로 그 사람을 대신할 수 없게 됩니다.`)) return;
                 try { paintAgent(await api('DELETE', `/api/me/claude/managed/${encodeURIComponent(u.username)}`)); toast('뺐습니다'); } catch (e) { toast(e.message, true); }
               },
             }))))))));

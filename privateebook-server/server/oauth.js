@@ -145,11 +145,11 @@ export function oauthRoutes(ctx) {
   }
 
   // ----- 동의 화면 -----
-  function page(res, { title, body, formTarget }) {
-    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  function page(res, { title, body, formTarget, head = '' }) {
+    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${head}
 <title>${esc(title)} · 개인 ebook</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.png"></head>
 <body class="oauth-page"><main class="oauth-box"><div class="oauth-brand"><img src="/icon.png" alt=""><span>개인 ebook</span></div>${body}</main></body></html>`;
-    // 동의한 뒤 Claude 로 돌아가는 주소로 폼을 보낼 수 있게 한다
+    // 동의한 뒤 AI 앱으로 돌아가는 주소로 폼을 보낼 수 있게 한다
     res.setHeader('content-security-policy',
       `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${formTarget ? ` ${formTarget}` : ''}`);
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -176,7 +176,7 @@ export function oauthRoutes(ctx) {
     }
     const login = '';
     const n = managedCount(auth.user.id);
-    const managed = n ? `<p class="muted">이 계정을 Claude 커넥터 계정으로 지정한 사용자 ${n}명도, 이 Claude 에게 자기 개인 ebook 아이디를 알려 주면 이 연결로 자기 책을 읽고 자기 이름으로 코멘트를 남길 수 있습니다.</p>` : '';
+    const managed = n ? `<p class="muted">이 계정을 AI 커넥터 계정으로 지정한 사용자 ${n}명도, 이 AI 에게 자기 개인 ebook 아이디를 알려 주면 이 연결로 자기 책을 읽고 자기 이름으로 코멘트를 남길 수 있습니다.</p>` : '';
     page(res, {
       title: '연결 허용',
       formTarget: target,
@@ -222,14 +222,24 @@ ${who}${managed}${error ? `<p class="error">${esc(error)}</p>` : ''}
     const body = await readBody(req);
     const rid = String(body.rid || '');
     const r = requests.get(rid);
-    if (!r || r.exp < Date.now()) return errorPage(res, '시간이 지났습니다. Claude 에서 다시 연결하세요.');
+    if (!r || r.exp < Date.now()) return errorPage(res, '시간이 지났습니다. AI 앱에서 다시 연결하세요.');
     const finish = (params) => {
       requests.delete(rid);
       const u = new URL(r.redirectUri);
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
       if (r.state) u.searchParams.set('state', r.state);
-      res.writeHead(302, { location: u.toString(), 'cache-control': 'no-store' });
-      res.end();
+      const to = u.toString();
+      // 302 대신 meta refresh: 폼 POST 뒤 다른 도메인으로 이어지는 리다이렉트 체인(예: Gemini 의 googleusercontent → google.com)을
+      // CSP form-action 이 막아 연결이 끝나지 않는다. meta refresh 는 form-action 대상이 아니다. 앱 주소(http 가 아닌 것)는 그대로 302.
+      if (!/^https?:$/.test(u.protocol)) {
+        res.writeHead(302, { location: to, 'cache-control': 'no-store' });
+        return res.end();
+      }
+      page(res, {
+        title: '돌아가는 중',
+        head: `<meta http-equiv="refresh" content="0;url=${esc(to)}">`,
+        body: `<h1>${params.error ? '연결하지 않았습니다' : '연결했습니다'}</h1><p>AI 앱으로 돌아가는 중…</p><div class="row oauth-actions"><a class="btn primary" href="${esc(to)}">돌아가기</a></div>`,
+      });
     };
     if (body.action !== 'allow') return finish({ error: 'access_denied' });
     const user = getAuth(req)?.user;
@@ -310,8 +320,11 @@ ${who}${managed}${error ? `<p class="error">${esc(error)}</p>` : ''}
     });
   }
 
-  // 웹 "AI 연결" 화면용
-  const listGrants = (auth) => q.grantsOf.all(auth.user.id).map((g) => ({ id: g.id, name: g.client_name, createdAt: g.created_at, lastUsed: g.last_used }));
+  // 웹 "AI 연결" 화면용. 동적 등록 때의 client_name 으로 어느 AI 인지 안다 (Claude → "Claude", ChatGPT → "ChatGPT", Gemini → "Google")
+  const aiKey = (n) => (/claude|anthropic/i.test(n) ? 'claude' : /chatgpt|openai/i.test(n) ? 'chatgpt' : /gemini|google/i.test(n) ? 'gemini' : null);
+  const listGrants = (auth) => q.grantsOf.all(auth.user.id).map((g) => ({ id: g.id, name: g.client_name, ai: aiKey(g.client_name), createdAt: g.created_at, lastUsed: g.last_used }));
+  // 이 사용자들(나, 내 AI 커넥터 계정) 중 누구라도 커넥터를 연결한 AI
+  const connectedAis = (userIds) => [...new Set(userIds.filter(Boolean).flatMap((id) => q.grantsOf.all(id).map((g) => aiKey(g.client_name)).filter(Boolean)))];
   function dropGrant(auth, id) {
     const r = q.deleteGrant.run(Number(id), auth.user.id);
     if (!r.changes) fail(404, '연결이 없습니다');
@@ -352,5 +365,5 @@ ${who}${managed}${error ? `<p class="error">${esc(error)}</p>` : ''}
     return false;
   }
 
-  return { handle, mcpAuth, unauthorized, cors, readBody, listGrants, dropGrant };
+  return { handle, mcpAuth, unauthorized, cors, readBody, listGrants, dropGrant, connectedAis };
 }

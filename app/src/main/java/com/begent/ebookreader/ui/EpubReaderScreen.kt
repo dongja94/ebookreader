@@ -639,6 +639,7 @@ private fun EpubReaderContent(book: BookEntry, content: EpubContent, onBack: () 
                 val end = content.chapters.getOrNull(k + 1)?.startIndex ?: blocks.size
                 (start until end) to (content.chapters.getOrNull(k)?.title ?: "")
             },
+            serverBookId = book.privateId,
         )
     }
     SocialLayer(

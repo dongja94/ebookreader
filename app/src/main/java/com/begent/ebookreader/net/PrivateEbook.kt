@@ -220,6 +220,18 @@ object PrivateEbook {
     /** 웹 화면을 앱 안에서 열 주소 (사이트 메뉴는 숨긴다) */
     fun webUrl(hash: String) = "$SITE/?app=1#$hash"
 
+    /** 커넥터가 연결된 AI (claude·chatgpt·gemini). 내 "AI 커넥터 계정" 의 연결도 센다 */
+    suspend fun aiConnected(token: String): List<String> {
+        val a = call(req("/api/ai/grants", token).build()).optJSONArray("connected") ?: return emptyList()
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    /** AI 커넥터 계정을 지정했으면 내 아이디 (요청 글에 붙인다), 아니면 "" */
+    suspend fun connectorFor(token: String): String {
+        val o = call(req("/api/me/claude", token).build())
+        return if (o.isNull("agent") || o.optJSONObject("agent") == null) "" else o.getJSONObject("me").optString("username")
+    }
+
     suspend fun delete(token: String, id: Int) {
         call(req("/api/books/$id", token).delete().build())
     }

@@ -1,5 +1,9 @@
 package com.begent.ebookreader.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -98,6 +102,17 @@ class ReaderSocial(val book: BookEntry) {
             }
         } else {
             runCatching { notes.localList() }.onSuccess { comments.clear(); comments.addAll(it) }
+        }
+    }
+
+    /** 서버의 코멘트만 다시 (AI 가 커넥터로 남긴 코멘트를 보이게) */
+    suspend fun reloadComments() {
+        val t = token ?: return
+        val id = book.privateId ?: return
+        runCatching { PrivateEbook.bookComments(t, id) }.onSuccess { (r, c) ->
+            rooms = r
+            comments.clear()
+            comments.addAll(c)
         }
     }
 
@@ -424,6 +439,8 @@ class SocialUi {
     var renaming by mutableStateOf<PBookmark?>(null)
     /** AI 에게 묻기: 문단 번호, -1 이면 지금 읽는 장 */
     var askAi by mutableStateOf<Int?>(null)
+    /** API 키 방식으로 받는 답 */
+    var aiAnswer by mutableStateOf<AiAnswerReq?>(null)
 }
 
 /**
@@ -559,7 +576,32 @@ fun SocialLayer(
                 notes = social.comments.map { resolve(it.position, it.anchor) to it },
                 onDismiss = { ui.askAi = null },
                 onResult = message,
+                onApi = { ui.aiAnswer = it },
             )
         }
+        ui.aiAnswer?.let { req ->
+            AiAnswerDialog(
+                req = req,
+                onDismiss = { ui.aiAnswer = null },
+                onSave = { text ->
+                    val i = req.position
+                    run(if (social.notes.remote) "코멘트로 남겼습니다 (나만 보기)" else "이 기기에 코멘트로 남겼습니다") {
+                        social.addComment(null, i, anchor(i), preview(i).take(200), text)
+                    }
+                },
+                message = message,
+            )
+        }
+    }
+    // AI 가 커넥터로 남긴 코멘트: AI 앱에서 돌아오면 다시 불러온다
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, social) {
+        var paused = false
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) paused = true
+            if (e == Lifecycle.Event.ON_RESUME && paused) { paused = false; launch { social.reloadComments() } }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
     }
 }

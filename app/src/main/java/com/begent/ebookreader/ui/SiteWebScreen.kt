@@ -91,7 +91,13 @@ fun SiteWebScreen(page: WebPage, onClose: () -> Unit) {
                         settings.domStorageEnabled = true
                         settings.userAgentString = settings.userAgentString + " PrivateEbookApp"
                         cookies.setAcceptThirdPartyCookies(this, false)
+                        // 웹 public/ai.js 가 AI 설정을 앱 저장소에 두고, AI 앱으로 공유하게 (window.PEApp)
+                        val bridge = AiBridge.attach(this)
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                bridge.pageUrl = url.orEmpty()
+                            }
+
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 val url = request.url
                                 if (url.host != Uri.parse(PrivateEbook.SITE).host) {

@@ -446,3 +446,13 @@ div.field[hidden] { display: none; }
 .rd-speak { background: rgba(46, 94, 78, .14); box-shadow: 0 0 0 4px rgba(46, 94, 78, .14); border-radius: 2px; }
 .rd-ttsbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: var(--card); }
 .rd-ttsbar[hidden] { display: none; }
+
+/* AI 연결 */
+.ai-list { display: grid; gap: 8px; margin-top: 10px; }
+.ai-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.ai-item > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; list-style-position: outside; }
+.ai-item > summary .check { display: inline-flex; align-items: center; gap: 6px; }
+.ai-item[open] > summary { margin-bottom: 8px; }
+.ai-item .field { margin: 8px 0; max-width: 560px; }
+.ai-answer { white-space: pre-wrap; word-break: break-word; line-height: 1.65; font-size: 15px; max-height: 55vh; overflow: auto; background: var(--bg, #f6f6f4); border-radius: 8px; padding: 12px; }
+dialog:has(.ai-modal) { width: min(640px, calc(100% - 32px)); }

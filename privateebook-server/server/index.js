@@ -13,6 +13,7 @@ import { freeRoutes } from './free.js';
 import { langRoutes } from './lang.js';
 import { oauthRoutes } from './oauth.js';
 import { mcpRoutes } from './mcp.js';
+import { userLive } from './live.js';
 import * as sso from './sso.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,7 +24,7 @@ const MAX_UPLOAD = (Number(process.env.MAX_UPLOAD_MB) || 1024) * 1024 * 1024;
 const SESSION_MS = 90 * 24 * 3600 * 1000;
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const STATIC = {
-  '/app.js': 'app.js', '/reader.js': 'reader.js', '/room.js': 'room.js', '/lookup.js': 'lookup.js', '/style.css': 'style.css', '/icon.png': 'icon.png',
+  '/app.js': 'app.js', '/reader.js': 'reader.js', '/room.js': 'room.js', '/ai.js': 'ai.js', '/lookup.js': 'lookup.js', '/style.css': 'style.css', '/icon.png': 'icon.png',
   '/icon-192.png': 'icon-192.png', '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js',
   '/.well-known/assetlinks.json': 'assetlinks.json',
 };
@@ -179,6 +180,8 @@ function setSecurityHeaders(res) {
   res.setHeader('x-frame-options', 'DENY');
   res.setHeader('content-security-policy',
     "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
+    // API 키 방식: 브라우저가 Claude·GPT·Gemini API 를 직접 부른다 (키는 서버로 오지 않는다)
+    "connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com; " +
     "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.setHeader('permissions-policy', 'camera=(self), microphone=(self), display-capture=(self)');
 }
@@ -777,7 +780,7 @@ function listUsers(req, res) {
   });
 }
 
-// ----- Claude 커넥터 계정 (다른 계정이 Claude 커넥터로 나를 대신하게) -----
+// ----- AI 커넥터 계정 (다른 계정이 AI 커넥터로 나를 대신하게). 경로는 예전 그대로 /api/me/claude -----
 const brief = (u) => (u ? { username: u.username, name: u.name || '' } : null);
 
 function claudeInfo(req, res) {
@@ -800,7 +803,7 @@ async function setClaudeAgent(req, res) {
   } else {
     const u = q.userByName.get(name);
     if (!u) fail(404, '그런 아이디가 없습니다');
-    if (u.id === auth.user.id) fail(400, '내 계정은 지정할 필요가 없습니다. 비워 두면 내 계정으로 Claude 를 연결해 씁니다');
+    if (u.id === auth.user.id) fail(400, '내 계정은 지정할 필요가 없습니다. 비워 두면 내 계정으로 AI 커넥터를 연결해 씁니다');
     q.setAgent.run(u.id, auth.user.id);
   }
   claudeInfo(req, res);
@@ -892,7 +895,8 @@ function deleteApiToken(req, res, id) {
 
 // ---------- AI 연결 (OAuth + MCP) ----------
 const oauth = oauthRoutes({ json, fail, clean, clientIp, origin, getAuth, checkLogin, managedCount: (id) => q.managedBy.all(id).length });
-const roomCtx = { requireAuth, getAuth, readJson, json, fail, clean, getReadable, getBookFor, origin };
+const live = userLive();
+const roomCtx = { requireAuth, getAuth, readJson, json, fail, clean, getReadable, getBookFor, origin, live };
 const roomList = roomRoutes(roomCtx);
 const mcp = mcpRoutes({ json, oauth, q, canRead, bookPath, roomApi: roomCtx.roomApi, clean });
 
@@ -932,6 +936,15 @@ const routes = [
   ['GET', /^\/api\/me\/claude$/, claudeInfo],
   ['PUT', /^\/api\/me\/claude$/, setClaudeAgent],
   ['DELETE', /^\/api\/me\/claude\/managed\/([^/]+)$/, dropManagedUser],
+  // AI 연결: 연결 목록 + 커넥터가 연결된 AI(claude·chatgpt·gemini). 내 "AI 커넥터 계정" 의 연결도 센다
+  ['GET', /^\/api\/ai\/grants$/, (req, res) => {
+    const auth = requireAuth(req);
+    const me = q.userById.get(auth.user.id);
+    json(res, 200, { grants: oauth.listGrants(auth), connected: oauth.connectedAis([auth.user.id, me?.claude_agent_id]) });
+  }],
+  ['DELETE', /^\/api\/ai\/grants\/(\d+)$/, (req, res, url, id) => { oauth.dropGrant(requireAuth(req), id); json(res, 200, { ok: true }); }],
+  // 실시간: AI 가 커넥터로 남긴 코멘트 등
+  ['GET', /^\/api\/me\/events$/, (req, res) => live.events(req, res, requireAuth(req).user.id)],
   ['GET', /^\/api\/connections$/, (req, res) => json(res, 200, { connections: oauth.listGrants(requireAuth(req)) })],
   ['DELETE', /^\/api\/connections\/(\d+)$/, (req, res, url, id) => { oauth.dropGrant(requireAuth(req), id); json(res, 200, { ok: true }); }],
   ...freeRoutes({ requireAuth, json, fail, clean, clientIp, storeBook, bookOut, getBook: (id) => q.book.get(id), DATA, MAX_UPLOAD }),

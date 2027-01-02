@@ -305,7 +305,15 @@
     bmPanel = bookmarkPanel(book, ra, bookmarks, { comments: cmPanel.visible });
     cmPanel.render();
     bmPanel.render();
-    cleanup = () => ra.destroy();
+    // AI 가 커넥터로 남긴 코멘트(다른 기기·API 답 저장 포함)를 바로 보여 주고, 실시간 연결이 다시 맺어지면 빠진 것을 다시 불러온다
+    const reloadComments = async () => {
+      try { const r = await api('GET', `/api/books/${id}/comments`); store.list = r.comments; store.rooms = r.rooms; cmPanel.render(); } catch { /* 다음에 */ }
+    };
+    const offs = [
+      onLive('comment-added', (c) => { if (c.bookId === book.id || (c.roomCode && store.rooms.some((r) => r.code === c.roomCode))) cmPanel.upsert(c); }),
+      onLive('hello', reloadComments),
+    ];
+    cleanup = () => { offs.forEach((off) => off()); ra.destroy(); };
   };
 
   // PC 의 파일을 서버에 올리지 않고 읽는다. 읽던 위치는 이 브라우저에 둔다
@@ -493,17 +501,14 @@
   }
 
   // ---------- AI 와 이야기하기 ----------
-  // API 를 쓰지 않고, 본문을 담은 질문을 만들어 내 Claude·ChatGPT 대화창으로 보낸다 (구독 그대로, 추가 요금 없음)
-  const AI_TARGETS = {
-    claude: { label: 'Claude', url: (q) => `https://claude.ai/new${q ? `?q=${encodeURIComponent(q)}` : ''}` },
-    chatgpt: { label: 'ChatGPT', url: (q) => `https://chatgpt.com/${q ? `?q=${encodeURIComponent(q)}` : ''}` },
-    copy: { label: '복사만 하기', url: null },
-  };
-  const AI_URL_MAX = 6000; // 이보다 긴 질문은 주소에 싣지 않고 붙여넣는다
+  // 두 방식 (ai.js): ⚡ API 키 방식 — 내 키로 이 화면에서 바로 답을 받고, 원하면 그 문단에 코멘트로 남긴다
+  //                  🤖 커넥터 방식 — 내 Claude·ChatGPT·Gemini 대화창으로 넘긴다. 커넥터가 연결되어 있으면 책 번호·문단만 주고
+  //                     AI 가 개인 ebook 커넥터로 직접 읽는다 (코멘트도 add_comment 로 남기면 실시간으로 이 화면에 보인다)
   const AI_TEXT_MAX = 60000;
+  const AI_COPY = 'copy';
 
   function aiButton(book, getRa) {
-    return h('button', { class: 'btn small', text: '🤖 AI', title: 'AI 와 이야기하기 — 지금 읽는 장을 내 Claude·ChatGPT 에서 이야기합니다', onclick: () => {
+    return h('button', { class: 'btn small', text: '🤖 AI', title: 'AI 와 이야기하기 — 지금 읽는 장을 AI 와 이야기합니다', onclick: () => {
       let ra = null;
       try { ra = getRa(); } catch { /* 아직 책을 여는 중 */ }
       if (ra) askAI(book, ra, -1);
@@ -533,6 +538,7 @@
   }
 
   async function askAI(book, ra, i) {
+    const { aiConf, API_AIS, AIS } = PEAI;
     const reader = ra.reader;
     const here = i >= 0 ? i : reader.position().position;
     if (!reader.blocks.some((b) => b.text)) { toast('이 책은 글자를 꺼낼 수 없습니다 (사진으로 된 PDF 등)', true); return; }
@@ -544,14 +550,23 @@
       near: '이 부분의 내용을 정리해 주고, 함께 토론할 만한 질문을 3개 던져 주세요. 제가 답하면 이어서 토론해 주세요.',
       chapter: '이 장의 핵심 내용을 정리해 주고, 저와 토론할 질문을 3개 던져 주세요. 제가 답하면 이어서 토론해 주세요.',
     };
-    const last = localStorage.getItem('pe.ai') || 'claude';
+    // API(내 키, 바로) + 커넥터 AI(대화창으로) + 복사만. 키가 있으면 API 가 먼저 선택된다
+    const targets = [...PEAI.apiOptions(), ...PEAI.aiOptions(), { value: AI_COPY, label: '📋 복사만 하기' }];
+    const hint = (to) => {
+      const p = to.startsWith('api:') ? to.slice(4) : '';
+      const k = to.startsWith('ai:') ? to.slice(3) : '';
+      if (p) return `${API_AIS[p].name} API 로 이 화면에서 바로 답을 받습니다 (${aiConf.modelOf(p)}, 한 번에 ${API_AIS[p].cost[aiConf.modelOf(p)] || '조금'}). 사용한 만큼 ${API_AIS[p].vendor} 에 요금이 나옵니다.`;
+      if (k && PEAI.aiLinked(k) && !book.local) return `${AIS[k].name} 에 커넥터가 연결되어 있어, 책 번호와 위치만 보내고 ${AIS[k].name} 가 본문을 직접 읽습니다. 구독 그대로라 추가 요금이 없습니다.`;
+      if (k) return `본문과 질문을 담은 글을 ${AIS[k].name} 대화창으로 보냅니다. 구독 그대로라 추가 요금이 없습니다 (로그인되어 있어야 합니다).`;
+      return '본문과 질문을 담은 글을 복사합니다. 원하는 AI 대화창에 붙여넣으세요.';
+    };
     const v = await dialog('AI 와 이야기하기', [
       { name: 'scope', label: '보낼 본문', type: 'select', value: scopes[0].value, options: scopes },
       { name: 'q', label: '묻고 싶은 것 (비워 두면 기본 질문)', type: 'textarea', rows: 3 },
-      { name: 'to', label: '어디서 이야기할까요?', type: 'select', value: last, options: Object.entries(AI_TARGETS).map(([value, t]) => ({ value, label: t.label })) },
-    ], '보내기', '본문과 질문을 담은 글을 만들어 내 AI 대화창에서 엽니다. API 를 쓰지 않으므로 추가 요금이 없습니다 (그 서비스에 로그인되어 있어야 합니다).');
+      { name: 'to', label: '어떤 AI 와 이야기할까요?', type: 'select', value: PEAI.defaultChoice(), options: targets,
+        onchange: (val, inputs) => { const n = inputs.to.closest('form').querySelector('p.muted'); if (n) n.textContent = hint(val); } },
+    ], '보내기', ' ');
     if (!v) return;
-    localStorage.setItem('pe.ai', v.to);
     const content = ra.content;
     let ch = chapterRange(content, here);
     // 표지·그림만 있는 장이면 글이 있는 다음 장으로
@@ -562,22 +577,63 @@
     else if (v.scope === 'near') { text = blockText(reader, here - 4, here + 5); what = '일부'; }
     else { text = blockText(reader, ch.start, ch.end); what = ch.title ? `「${ch.title}」 장` : '한 부분'; }
     if (!text.trim()) { toast('보낼 글이 없습니다', true); return; }
+    const range = v.scope === 'para' ? [here, here + 1] : v.scope === 'near' ? [Math.max(0, here - 4), here + 5] : [ch.start, ch.end];
     // 그 범위에 남긴 코멘트도 함께 보낸다
-    const range = v.scope === 'para' ? [here, here + 1] : v.scope === 'near' ? [here - 4, here + 5] : [ch.start, ch.end];
-    const notes = (reader.marks?.comments || []).filter((c) => { const k = reader.resolve(c.position, c.anchor); return k >= range[0] && k < range[1]; }).slice(0, 30);
-    const prompt = [
-      `『${book.title}』${book.author ? ` (${book.author})` : ''}의 ${what}입니다.`,
-      (v.q || '').trim() || ask[v.scope],
-      '', '[본문]', text,
-      ...(notes.length ? ['', '[독자들이 남긴 코멘트]', ...notes.map((c) => `- "${excerpt(c.quote || reader.textOf(reader.resolve(c.position, c.anchor)), 60)}" → ${c.text} (${userName(c.user)})`)] : []),
-    ].join('\n');
-    let copied = false;
-    try { await navigator.clipboard.writeText(prompt); copied = true; } catch { /* 권한 없음 */ }
-    const t = AI_TARGETS[v.to];
-    if (!t.url) { toast(copied ? '복사했습니다. 원하는 AI 대화창에 붙여넣으세요' : '복사하지 못했습니다', !copied); return; }
-    const short = prompt.length <= AI_URL_MAX;
-    window.open(t.url(short ? prompt : ''), '_blank', 'noopener');
-    if (!short) toast(copied ? `글이 길어서 복사해 두었습니다. ${t.label} 입력창에 붙여넣기(Ctrl+V) 하세요` : '복사하지 못했습니다', !copied);
+    const notes = (reader.marks?.comments || []).filter((c) => { const k = reader.resolve(c.position, c.anchor); return k >= range[0] && k < range[1]; }).slice(0, 30)
+      .map((c) => `- "${excerpt(c.quote || reader.textOf(reader.resolve(c.position, c.anchor)), 60)}" → ${c.text} (${userName(c.user)})`);
+    const question = (v.q || '').trim() || ask[v.scope];
+    const full = PEAI.connectorPrompt.talk({ book, what, range, question, text, notes, linked: false });
+
+    const p = PEAI.pickApi(v.to);
+    if (p) return answerWithApi(book, ra, { p, prompt: full, position: v.scope === 'chapter' ? ch.start : here, question });
+    if (v.to === AI_COPY) {
+      toast(await PEAI.copyText(full) ? '복사했습니다. 원하는 AI 대화창에 붙여넣으세요' : '복사하지 못했습니다', false);
+      return;
+    }
+    if (!PEAI.pickAi(v.to)) return;
+    const linked = PEAI.aiLinked() && !book.local && book.format === 'epub';
+    const prompt = linked ? PEAI.connectorPrompt.talk({ book, what, range, question, linked, position: here }) : full;
+    const msg = await PEAI.sendToAi(prompt, { linked });
+    if (msg) toast(msg);
+  }
+
+  // API 키 방식: 이 화면에서 답을 조금씩 받아 보여 주고, 원하면 그 문단에 코멘트(나만 보기)로 남긴다
+  function answerWithApi(book, ra, { p, prompt, position, question }) {
+    const { API_AIS } = PEAI;
+    const out = h('div', { class: 'ai-answer', text: '생각하는 중…' });
+    const ctl = new AbortController();
+    let answer = null;
+    const m = PEAI.modal(`⚡ ${API_AIS[p].name} 의 답`, h('div', {},
+      h('p', { class: 'muted', text: question }), out), [{ label: '그만', onClick: () => ctl.abort() }], { onClose: () => ctl.abort() });
+    PEAI.talkWithApi({ p, prompt, signal: ctl.signal, onText: (t) => { out.textContent = t; out.scrollTop = out.scrollHeight; } })
+      .then((r) => {
+        answer = r;
+        out.textContent = r.text || '(답이 비었습니다)';
+        m.setButtons([
+          { label: '복사', onClick: async () => { toast(await PEAI.copyText(r.text) ? '복사했습니다' : '복사하지 못했습니다'); return false; } },
+          !book.local && { label: '이 문단에 코멘트로 남기기', onClick: () => saveAnswer(book, ra, position, answer) },
+          { label: '닫기', kind: 'primary' },
+        ]);
+      })
+      .catch((e) => {
+        if (e.name === 'AbortError') return;
+        out.textContent = '';
+        out.append(h('span', { class: 'error', text: e.message }));
+        m.setButtons([{ label: '닫기' }]);
+      });
+  }
+
+  // 커넥터로 AI 가 남긴 코멘트(MCP add_comment)와 같은 모양: 나만 보기, 🤖 표시. 화면은 'comment-added' 실시간 이벤트로 갱신된다
+  async function saveAnswer(book, ra, position, r) {
+    const reader = ra.reader;
+    const head = `🤖 ${r.author}: `;
+    const body = r.text.length + head.length > 2000 ? `${r.text.slice(0, 2000 - head.length - 2)}…` : r.text;
+    try {
+      await api('POST', `/api/books/${book.id}/comments`, {
+        position, anchor: PE.anchorOf(reader.blocks[position]), quote: excerpt(reader.textOf(position), 200), text: head + body, room: null,
+      });
+      toast('코멘트로 남겼습니다 (나만 보기)');
+    } catch (e) { toast(e.message, true); return false; }
   }
 
   // ---------- 독서토론방 (/r/<code>) ----------
@@ -1171,8 +1227,14 @@
     // 앱에서 열었을 때: ?call=1 이면 바로 화상토론에 들어간다
     if (new URLSearchParams(location.search).get('call') === '1') setTimeout(() => callBtn.click(), 800);
 
+    // 이 방 코멘트는 방 실시간(comment)으로 온다. AI 가 커넥터로 남긴 내 나만 보기 코멘트는 내 계정 실시간으로
+    const offs = [
+      onLive('comment-added', (c) => { if (c.roomCode === code || (!c.roomCode && c.bookId === book.id)) cm.upsert(c); }),
+      onLive('hello', reloadComments),
+    ];
     cleanup = () => {
       S.destroyed = true;
+      offs.forEach((off) => off());
       if (S.inCall) leaveCall();
       es?.close();
       ra.destroy();

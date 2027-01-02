@@ -579,6 +579,8 @@ export function roomRoutes(ctx) {
       q.touchRoom.run(now(), roomId);
       broadcast(roomId, 'comment', c);
     }
+    // 쓴 사람의 다른 화면에도 (AI 가 커넥터로 남긴 코멘트가 바로 보이게)
+    ctx.live?.toUser(auth.user.id, 'comment-added', c);
     return c;
   }
 
